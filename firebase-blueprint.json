@@ -189,6 +189,49 @@
         }
       },
       "required": ["projectId", "ownerId", "amount", "date", "method", "note", "createdAt"]
+    },
+    "UserInvitation": {
+      "title": "UserInvitation",
+      "description": "Pre-registro o invitación de un usuario por correo electrónico con rol asignado por un administrador.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "user"]
+        },
+        "invitedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "email", "displayName", "role", "invitedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -207,6 +250,10 @@
     "/projects/{projectId}/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/Payment" },
       "description": "Subcolección de abonos vinculados atómicamente al proyecto padre."
+    },
+    "/invitations/{inviteId}": {
+      "schema": { "$ref": "#/entities/UserInvitation" },
+      "description": "Invitaciones de usuarios pre-registrados por un administrador con su rol."
     }
   }
 }

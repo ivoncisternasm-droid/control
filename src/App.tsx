@@ -25,6 +25,7 @@ import type {
   PaymentFormValues,
   Project,
   ProjectFormValues,
+  UserInvitation,
   UserProfile,
   UserRole,
 } from './types/finance';
@@ -45,13 +46,17 @@ import {
 } from './lib/demoStorage';
 import {
   addPaymentAtomic,
+  createInvitationInFirestore,
   createProjectInFirestore,
+  deleteInvitationInFirestore,
   deletePaymentAtomic,
   deleteProjectInFirestore,
   ensureUserProfile,
   fetchAllUsersForAdmin,
+  fetchInvitationsForAdmin,
   seedSampleProjectsIntoFirestore,
   toggleUserActiveInFirestore,
+  updateInvitationRoleInFirestore,
   updateProjectInFirestore,
   updateUserRoleAtomic,
 } from './services/firestoreService';
@@ -93,6 +98,7 @@ export default function App() {
   const [paymentsLoading, setPaymentsLoading] = useState(false);
 
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [invitationsList, setInvitationsList] = useState<UserInvitation[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
 
   const [projectModalOpen, setProjectModalOpen] = useState(false);
@@ -211,17 +217,22 @@ export default function App() {
     return unsub;
   }, [authReady, mode, currentUid, isAdmin, currentUser]);
 
-  // Cargar directorio de usuarios cuando Admin abre la pestaña Usuarios
+  // Cargar directorio de usuarios e invitaciones cuando Admin abre la pestaña Usuarios
   const loadUsersDirectory = useCallback(async () => {
     if (!currentUser || currentUser.role !== 'admin') return;
     if (mode === 'demo') {
       setUsersList(loadDemoState().users);
+      setInvitationsList([]);
       return;
     }
     setUsersLoading(true);
     try {
-      const list = await fetchAllUsersForAdmin();
+      const [list, invites] = await Promise.all([
+        fetchAllUsersForAdmin(),
+        fetchInvitationsForAdmin(),
+      ]);
       setUsersList(list);
+      setInvitationsList(invites);
     } finally {
       setUsersLoading(false);
     }
@@ -521,11 +532,55 @@ export default function App() {
     showToast(active ? 'Usuario activado.' : 'Usuario desactivado.');
   };
 
-  const handleAddDemoUser = (newUser: UserProfile) => {
-    const next = [...usersList, newUser];
-    setUsersList(next);
-    saveDemoUsers(next);
-    showToast('Usuario de prueba agregado.');
+  const handleAddUser = async (
+    displayName: string,
+    email: string,
+    role: UserRole
+  ) => {
+    if (!currentUser) return;
+    if (mode === 'demo') {
+      const newUser: UserProfile = {
+        uid: generateSafeId('demo_u'),
+        displayName,
+        email,
+        photoURL: '',
+        role,
+        active: true,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      const next = [...usersList, newUser];
+      setUsersList(next);
+      saveDemoUsers(next);
+      showToast('Usuario agregado al equipo.');
+      return;
+    }
+
+    const invite = await createInvitationInFirestore(
+      currentUser.uid,
+      displayName,
+      email,
+      role
+    );
+    setInvitationsList((prev) => [invite, ...prev]);
+    showToast('Usuario agregado en Firestore.');
+  };
+
+  const handleChangeInvitationRole = async (
+    invite: UserInvitation,
+    role: UserRole
+  ) => {
+    await updateInvitationRoleInFirestore(invite.id, invite.displayName, role);
+    setInvitationsList((prev) =>
+      prev.map((i) => (i.id === invite.id ? { ...i, role } : i))
+    );
+    showToast('Rol de invitación actualizado.');
+  };
+
+  const handleDeleteInvitation = async (invite: UserInvitation) => {
+    await deleteInvitationInFirestore(invite.id);
+    setInvitationsList((prev) => prev.filter((i) => i.id !== invite.id));
+    showToast('Invitación eliminada.');
   };
 
   const handleSwitchDemoRole = (role: UserRole) => {
@@ -763,11 +818,14 @@ export default function App() {
               mode={mode}
               currentUser={currentUser}
               users={usersList}
+              invitations={invitationsList}
               loading={usersLoading}
               onRefresh={loadUsersDirectory}
               onChangeRole={handleChangeRole}
               onToggleActive={handleToggleUserActive}
-              onAddDemoUser={handleAddDemoUser}
+              onAddUser={handleAddUser}
+              onChangeInvitationRole={handleChangeInvitationRole}
+              onDeleteInvitation={handleDeleteInvitation}
               onSwitchDemoRole={mode === 'demo' ? handleSwitchDemoRole : undefined}
             />
           )}

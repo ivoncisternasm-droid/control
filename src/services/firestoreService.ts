@@ -5,9 +5,11 @@ import {
   getDoc,
   getDocs,
   limit,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -16,6 +18,7 @@ import type {
   PaymentFormValues,
   Project,
   ProjectFormValues,
+  UserInvitation,
   UserProfile,
   UserRole,
 } from '../types/finance';
@@ -73,11 +76,33 @@ export async function ensureUserProfile(firebaseUser: {
       };
     }
 
+    let resolvedDisplayName = displayName;
+    if (email) {
+      try {
+        const invSnap = await getDocs(
+          query(
+            collection(db, 'invitations'),
+            where('email', '==', email.toLowerCase()),
+            limit(1)
+          )
+        );
+        if (!invSnap.empty) {
+          const invData = invSnap.docs[0].data() as Record<string, unknown>;
+          const invName = String(invData.displayName || '').trim();
+          if (invName && !firebaseUser.displayName) {
+            resolvedDisplayName = clampString(invName, SCHEMA_LIMITS.DISPLAY_NAME_MAX);
+          }
+        }
+      } catch {
+        // Ignorar si no existe invitación o no aplica
+      }
+    }
+
     const initialRole: UserRole = isBootstrap ? 'admin' : 'user';
     const profilePayload = {
       uid: firebaseUser.uid,
       email,
-      displayName,
+      displayName: resolvedDisplayName,
       photoURL,
       role: initialRole,
       active: true,
@@ -102,7 +127,7 @@ export async function ensureUserProfile(firebaseUser: {
     return {
       uid: firebaseUser.uid,
       email,
-      displayName,
+      displayName: resolvedDisplayName,
       photoURL,
       role: initialRole,
       active: true,
@@ -356,6 +381,90 @@ export async function toggleUserActiveInFirestore(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${targetUser.uid}`);
+  }
+}
+
+export async function fetchInvitationsForAdmin(): Promise<UserInvitation[]> {
+  try {
+    const qSnap = await getDocs(query(collection(db, 'invitations'), limit(100)));
+    return qSnap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      return {
+        id: d.id,
+        email: String(data.email || ''),
+        displayName: String(data.displayName || ''),
+        role: data.role === 'admin' ? 'admin' : 'user',
+        invitedBy: String(data.invitedBy || ''),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'invitations');
+  }
+}
+
+export async function createInvitationInFirestore(
+  actingAdminUid: string,
+  displayName: string,
+  email: string,
+  role: UserRole
+): Promise<UserInvitation> {
+  assertValidId(actingAdminUid);
+  const cleanEmail = email.trim().toLowerCase().slice(0, SCHEMA_LIMITS.EMAIL_MAX);
+  const cleanName = clampString(displayName, SCHEMA_LIMITS.DISPLAY_NAME_MAX);
+  if (cleanName.length < SCHEMA_LIMITS.DISPLAY_NAME_MIN) {
+    throw new Error('Ingresa el nombre completo del usuario.');
+  }
+  if (cleanEmail.length < SCHEMA_LIMITS.EMAIL_MIN || !cleanEmail.includes('@')) {
+    throw new Error('Ingresa un correo electrónico válido.');
+  }
+
+  const inviteId = generateSafeId('inv');
+  const path = `invitations/${inviteId}`;
+  try {
+    await setDoc(doc(db, 'invitations', inviteId), {
+      id: inviteId,
+      email: cleanEmail,
+      displayName: cleanName,
+      role,
+      invitedBy: actingAdminUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      id: inviteId,
+      email: cleanEmail,
+      displayName: cleanName,
+      role,
+      invitedBy: actingAdminUid,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateInvitationRoleInFirestore(
+  inviteId: string,
+  displayName: string,
+  role: UserRole
+): Promise<void> {
+  assertValidId(inviteId);
+  try {
+    await updateDoc(doc(db, 'invitations', inviteId), {
+      displayName: clampString(displayName, SCHEMA_LIMITS.DISPLAY_NAME_MAX),
+      role,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `invitations/${inviteId}`);
+  }
+}
+
+export async function deleteInvitationInFirestore(inviteId: string): Promise<void> {
+  assertValidId(inviteId);
+  try {
+    await deleteDoc(doc(db, 'invitations', inviteId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `invitations/${inviteId}`);
   }
 }
 

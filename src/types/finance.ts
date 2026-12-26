@@ -66,6 +66,16 @@ export interface UserProfile {
   updatedAt?: string | number;
 }
 
+export interface UserInvitation {
+  id: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  invitedBy: string;
+  createdAt?: string | number;
+  updatedAt?: string | number;
+}
+
 export interface Project {
   id: string;
   ownerId: string;
