@@ -10,8 +10,8 @@ const KEYS = {
 
 export const DEMO_ADMIN_USER: UserProfile = {
   uid: 'demo_admin',
-  email: 'admin.demo@cajapro.cl',
-  displayName: 'Carolina Muñoz (Demo Admin)',
+  email: 'ivon.cisternas.m@gmail.com',
+  displayName: 'Ivon Cisternas',
   photoURL: '',
   role: 'admin',
   active: true,
