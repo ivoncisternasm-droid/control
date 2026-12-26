@@ -1,0 +1,313 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Helpers ---
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified()
+        && request.auth.token.email == 'ivon.cisternas.m@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidDateString(val) {
+      return val is string
+        && val.size() == 10
+        && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidRole(val) {
+      return val is string && (val == 'admin' || val == 'user');
+    }
+
+    function isValidStatus(val) {
+      return val is string && (
+        val == 'Pendiente'
+        || val == 'En ejecución'
+        || val == 'Pagado parcial'
+        || val == 'Completado'
+        || val == 'Pagado'
+      );
+    }
+
+    function isValidPaymentMethod(val) {
+      return val is string && (
+        val == 'Transferencia'
+        || val == 'Efectivo'
+        || val == 'Tarjeta'
+        || val == 'Cheque'
+        || val == 'Webpay'
+        || val == 'Otro'
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'photoURL', 'role', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL', 'role', 'active', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && isValidRole(data.role)
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'grantedAt', 'grantedBy'])
+        && data.keys().hasOnly(['uid', 'grantedAt', 'grantedBy'])
+        && isValidId(data.uid)
+        && isValidId(data.grantedBy)
+        && data.grantedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'ownerId', 'institution', 'name', 'startDate',
+          'grossAmount', 'netAmount', 'ivaAmount',
+          'investment', 'profit',
+          'totalPaid', 'balance', 'paymentCount',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'institution', 'name', 'startDate',
+          'grossAmount', 'netAmount', 'ivaAmount',
+          'investment', 'profit',
+          'totalPaid', 'balance', 'paymentCount',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.institution is string && data.institution.size() >= 2 && data.institution.size() <= 140
+        && data.name is string && data.name.size() <= 160
+        && isValidDateString(data.startDate)
+        && data.grossAmount is int && data.grossAmount > 0 && data.grossAmount <= 99999999999
+        && data.netAmount is int && data.netAmount >= 0 && data.netAmount <= data.grossAmount
+        && data.ivaAmount is int && data.ivaAmount >= 0 && data.ivaAmount <= data.grossAmount
+        && (data.netAmount + data.ivaAmount) == data.grossAmount
+        && data.investment is int && data.investment >= 0 && data.investment <= 99999999999
+        && data.profit is int && data.profit == (data.netAmount - data.investment)
+        && data.totalPaid is int && data.totalPaid >= 0 && data.totalPaid <= 99999999999
+        && data.balance is int && data.balance == (data.grossAmount - data.totalPaid)
+        && data.paymentCount is int && data.paymentCount >= 0 && data.paymentCount <= 10000
+        && isValidStatus(data.status)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data, parentProjectId) {
+      return data.keys().hasAll([
+          'projectId', 'ownerId', 'amount', 'date', 'method', 'note', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'projectId', 'ownerId', 'amount', 'date', 'method', 'note', 'createdAt'
+        ])
+        && data.projectId == parentProjectId
+        && isValidId(data.projectId)
+        && isValidId(data.ownerId)
+        && data.amount is int && data.amount > 0 && data.amount <= 99999999999
+        && isValidDateString(data.date)
+        && isValidPaymentMethod(data.method)
+        && data.note is string && data.note.size() <= 200
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection: /admins/{uid} ---
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && isValidId(uid)
+        && isValidAdminMarker(incoming())
+        && incoming().uid == uid
+        && incoming().grantedAt == request.time
+        && incoming().grantedBy == request.auth.uid;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // --- Collection: /users/{uid} (PII isolated to owner or admin) ---
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == uid
+        && uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().active == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().role == 'user'
+          || (isBootstrappedAdmin() && incoming().role == 'admin')
+        );
+      allow update: if isVerified()
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'role', 'active', 'displayName', 'photoURL', 'updatedAt'
+            ]))
+          || (isOwner(uid)
+            && incoming().role == existing().role
+            && incoming().active == existing().active
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoURL', 'updatedAt'
+            ]))
+        );
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // --- Collection: /projects/{projectId} ---
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId)
+        && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isAdmin()
+        || (isVerified() && existing().ownerId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().totalPaid == 0
+        && incoming().paymentCount == 0
+        && incoming().balance == incoming().grossAmount
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'institution', 'name', 'startDate',
+            'grossAmount', 'netAmount', 'ivaAmount',
+            'investment', 'profit',
+            'totalPaid', 'balance', 'paymentCount',
+            'status', 'updatedAt'
+          ]))
+          || (existing().ownerId == request.auth.uid
+            && existing().status != 'Pagado'
+            && existing().status != 'Completado'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'institution', 'name', 'startDate',
+              'grossAmount', 'netAmount', 'ivaAmount',
+              'investment', 'profit', 'balance',
+              'status', 'updatedAt'
+            ]))
+          || (existing().ownerId == request.auth.uid
+            && existing().status != 'Pagado'
+            && existing().status != 'Completado'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'totalPaid', 'balance', 'paymentCount', 'status', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isValidId(projectId)
+        && (
+          isAdmin()
+          || (isVerified()
+            && existing().ownerId == request.auth.uid
+            && existing().status != 'Pagado'
+            && existing().status != 'Completado')
+        );
+
+      // --- Subcollection: /projects/{projectId}/payments/{paymentId} ---
+      match /payments/{paymentId} {
+        function parentProject() {
+          return get(/databases/$(database)/documents/projects/$(projectId)).data;
+        }
+
+        function parentProjectAfter() {
+          return getAfter(/databases/$(database)/documents/projects/$(projectId)).data;
+        }
+
+        allow get: if isValidId(projectId)
+          && isValidId(paymentId)
+          && (isAdmin() || (isVerified() && parentProject().ownerId == request.auth.uid));
+
+        allow list: if isValidId(projectId)
+          && (isAdmin() || (isVerified() && parentProject().ownerId == request.auth.uid));
+
+        allow create: if isVerified()
+          && isValidId(projectId)
+          && isValidId(paymentId)
+          && isValidPayment(incoming(), projectId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && (isAdmin() || (
+            parentProject().ownerId == request.auth.uid
+            && parentProject().status != 'Pagado'
+            && parentProject().status != 'Completado'
+          ))
+          && parentProjectAfter().paymentCount == parentProject().paymentCount + 1
+          && parentProjectAfter().totalPaid == parentProject().totalPaid + incoming().amount;
+
+        allow update: if false;
+
+        allow delete: if isVerified()
+          && isValidId(projectId)
+          && isValidId(paymentId)
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && (isAdmin() || (
+            parentProject().ownerId == request.auth.uid
+            && parentProject().status != 'Pagado'
+            && parentProject().status != 'Completado'
+          ))
+          && parentProjectAfter().paymentCount == parentProject().paymentCount - 1
+          && parentProjectAfter().totalPaid == parentProject().totalPaid - existing().amount;
+      }
+    }
+  }
+}

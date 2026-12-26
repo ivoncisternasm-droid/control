@@ -1,0 +1,6 @@
+{
+  "name": "CajaPro — Control Financiero PYME",
+  "description": "Aplicación web progresiva (PWA) para el control financiero de proyectos, IVA 19%, abonos, saldo por cobrar, ganancias y gestión de roles para PYMEs en Chile.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
