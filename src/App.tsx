@@ -116,6 +116,7 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (fbUser) {
         try {
+          await fbUser.getIdToken();
           const profile = await ensureUserProfile({
             uid: fbUser.uid,
             email: fbUser.email,
@@ -125,12 +126,22 @@ export default function App() {
           });
           setCurrentUser(profile);
           setMode('firebase');
+          setActiveTab('dashboard');
           setAuthError(null);
         } catch (err) {
+          let detail = '';
+          if (err instanceof Error) {
+            try {
+              const parsed = JSON.parse(err.message) as { error?: string };
+              detail = parsed.error || err.message;
+            } catch {
+              detail = err.message;
+            }
+          }
           setAuthError(
-            err instanceof Error
-              ? 'No fue posible cargar tu perfil de usuario en Firestore.'
-              : 'Error de autenticación.'
+            detail
+              ? `Error de Firebase al cargar tu perfil: ${detail}`
+              : 'No fue posible cargar tu perfil de usuario en Firestore.'
           );
           setCurrentUser(null);
           setMode(null);
@@ -277,14 +288,29 @@ export default function App() {
     setAuthLoading(true);
     try {
       await signInWithPopup(auth, googleProvider);
+      setActiveTab('dashboard');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-closed-by-user')) {
-        setAuthError('Cerraste la ventana de inicio de sesión antes de completar.');
-      } else {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+      if (code === 'auth/popup-closed-by-user') {
+        setAuthError('Cerraste la ventana de Google antes de terminar.');
+      } else if (code === 'auth/unauthorized-domain') {
         setAuthError(
-          'No se pudo iniciar sesión con Google. Puedes probar el modo demo local mientras tanto.'
+          `Dominio no autorizado (${host}). Agrégalo en Firebase Console → Authentication → Settings → Authorized domains.`
         );
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('Tu navegador bloqueó la ventana emergente de Google. Permite ventanas emergentes e intenta de nuevo.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError('El inicio de sesión con Google no está activado en Firebase Console → Authentication → Sign-in method.');
+      } else if (code === 'auth/invalid-api-key') {
+        setAuthError('La clave API de Firebase es inválida. Revisa las variables VITE_FIREBASE_* en Vercel.');
+      } else {
+        const msg = err instanceof Error ? err.message : String(err);
+        setAuthError(`Error al iniciar sesión con Google${code ? ` (${code})` : ''}: ${msg}`);
       }
     } finally {
       setAuthLoading(false);

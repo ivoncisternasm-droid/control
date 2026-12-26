@@ -48,12 +48,13 @@ export async function ensureUserProfile(firebaseUser: {
   const userPath = `users/${firebaseUser.uid}`;
   const userRef = doc(db, 'users', firebaseUser.uid);
 
-  const email = clampString(firebaseUser.email || '', SCHEMA_LIMITS.EMAIL_MAX);
+  const exactEmail = firebaseUser.email || '';
+  const email = exactEmail.slice(0, SCHEMA_LIMITS.EMAIL_MAX);
   const displayName = clampString(
     firebaseUser.displayName || email.split('@')[0] || 'Usuario PYME',
     SCHEMA_LIMITS.DISPLAY_NAME_MAX
   );
-  const photoURL = clampString(firebaseUser.photoURL || '', SCHEMA_LIMITS.PHOTO_URL_MAX);
+  const photoURL = (firebaseUser.photoURL || '').slice(0, SCHEMA_LIMITS.PHOTO_URL_MAX);
   const isBootstrap =
     firebaseUser.emailVerified &&
     email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
@@ -67,7 +68,7 @@ export async function ensureUserProfile(firebaseUser: {
         email: String(data.email || email),
         displayName: String(data.displayName || displayName),
         photoURL: String(data.photoURL || photoURL),
-        role: data.role === 'admin' ? 'admin' : 'user',
+        role: data.role === 'admin' || isBootstrap ? 'admin' : 'user',
         active: data.active !== false,
       };
     }
